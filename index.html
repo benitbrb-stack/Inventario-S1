@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Inventario Ceste - Finale</title>
+<style>
+  body { background:#000; color:#fff; font-family:Arial; margin:0; padding:15px; text-align:center; }
+  .container { max-width:600px; margin:0 auto; }
+  h1 { margin:20px 0 10px; font-size:2em; }
+  input { font-size:1.6em; padding:18px; margin:15px 8px; border-radius:15px; background:#333; color:white; width:88%; text-align:center; text-transform:uppercase; }
+  button { font-size:1.3em; padding:14px 26px; margin:12px; border-radius:12px; background:orange; color:black; font-weight:bold; border:none; cursor:pointer; }
+  .btn-big { padding:16px 40px; font-size:1.5em; }
+  #reader { width:100%; max-width:480px; margin:25px auto; display:none; border:6px solid orange; border-radius:20px; }
+  #message { color:lime; font-weight:bold; font-size:1.6em; min-height:50px; }
+  .stats { font-size:2em; color:orange; margin:25px 0; }
+  .last-record { background:#222; padding:25px; border-radius:20px; margin:25px auto; font-size:1.5em; max-width:520px; }
+  #confirmPositionBox { display:none; background:#222; padding:25px; border-radius:20px; margin-top:20px; }
+</style>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+<div class="container">
+  <h1>Inventario Ceste</h1>
+  <div class="stats">Totale: <span id="totalCount">0</span></div>
+
+  <!-- Step 1 -->
+  <div id="stepCoupon">
+    <p style="font-size:1.4em"><strong>1. Coupon (6 caratteri A-Z 0-9)</strong></p>
+    <input id="couponInput" type="text" maxlength="6" placeholder="ABC123" autocomplete="off" autocorrect="off" autocapitalize="characters" />
+    <br>
+    <button id="scanCouponBtn" class="btn-big">Scansiona Coupon</button>
+    <button id="nextBtn" class="btn-big">AVANTI</button>
+  </div>
+
+  <!-- Step 2 -->
+  <div id="stepPosition" style="display:none;">
+    <p style="font-size:1.4em"><strong>2. Posizione</strong></p>
+    <button id="scanPositionBtn" class="btn-big">Scansiona Posizione</button>
+  </div>
+
+  <!-- Conferma Fila e Colonna -->
+  <div id="confirmPositionBox">
+    <h2>Conferma posizione</h2>
+    <p style="font-size:1.6em;">
+      Fila: <strong id="confFila" style="color:yellow"></strong><br>
+      Colonna: <strong id="confCol" style="color:yellow"></strong>
+    </p>
+    <button id="confirmYesBtn">CONFERMA</button>
+    <button id="confirmNoBtn" style="background:red;">ANNULLA</button>
+  </div>
+
+  <div id="reader"></div>
+  <p id="message"></p>
+
+  <div id="lastRecord" class="last-record" style="display:none;">
+    <strong>Ultima cesta:</strong><br>
+    <span id="lastText"></span>
+  </div>
+
+  <button id="exportBtn">Esporta CSV</button>
+  <button id="clearAllBtn" style="background:red;">Cancella Tutto</button>
+</div>
+
+<audio id="beep" src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="></audio>
+
+<script>
+let records = [];
+let currentCoupon = "";
+let html5QrCode = null;
+const STORAGE_KEY = "inventario_ceste_finale";
+
+function bip() {
+  const b = document.getElementById("beep"); b.currentTime = 0; b.play().catch(()=>{});
+}
+
+function load() {
+  const data = localStorage.getItem(STORAGE_KEY);
+  if (data) records = JSON.parse(data);
+  document.getElementById("totalCount").textContent = records.length;
+}
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  document.getElementById("totalCount").textContent = records.length;
+}
+load();
+
+// Estrazione ultimi 5 numeri → fila (3) + colonna (2)
+function parsePosition(code) {
+  const numeri = code.replace(/\D/g, '');
+  if (numeri.length < 5) return { fila:"000", colonna:"00" };
+  const last5 = numeri.slice(-5);
+  return {
+    fila: last5.substring(0,3),
+    colonna: last5.substring(3,5)
+  };
+}
+
+function msg(t,c="lime"){
+  const m=document.getElementById('message');
+  m.style.color=c; m.textContent=t;
+  setTimeout(()=>m.textContent="",2500);
+}
+
+function salva(coupon, raw){
+  const {fila,colonna} = parsePosition(raw);
+  const ora = new Date().toLocaleString('it-IT');
+
+  records.push({ coupon, fila, colonna, posizioneRaw:raw, ora });
+  save();
+
+  document.getElementById("lastText").innerHTML=
+    `Coupon: <strong>${coupon}</strong><br>
+     Fila: <strong>${fila}</strong> | Colonna: <strong>${colonna}</strong><br>
+     <small>${ora}</small>`;
+  document.getElementById("lastRecord").style.display="block";
+
+  msg("SALVATO!"); bip();
+
+  currentCoupon="";
+  document.getElementById("stepCoupon").style.display="block";
+  document.getElementById("stepPosition").style.display="none";
+  document.getElementById("couponInput").value="";
+}
+
+function startScanner(cb){
+  document.getElementById("reader").style.display="block";
+  html5QrCode = new Html5Qrcode("reader");
+  html5QrCode.start(
+    {facingMode:"environment"},
+    {fps:12,qrbox:{width:320,height:320}},
+    t=>{ cb(t.trim()); bip(); }
+  ).catch(()=>msg("Errore fotocamera","red"));
+}
+function stopScanner(){
+  if(html5QrCode){ html5QrCode.stop(); html5QrCode=null; }
+  document.getElementById("reader").style.display="none";
+}
+
+// NEXT → posizione
+nextBtn.onclick = ()=>{
+  const val = couponInput.value.trim().toUpperCase();
+  if(/^[A-Z0-9]{6}$/.test(val)){
+    currentCoupon = val;
+    stepCoupon.style.display="none";
+    stepPosition.style.display="block";
+    bip();
+  } else msg("Errore: servono 6 caratteri A-Z 0-9","red");
+};
+
+// Scan coupon
+scanCouponBtn.onclick = ()=>{
+  startScanner(text=>{
+    const cleaned=text.replace(/[^A-Za-z0-9]/g,"").toUpperCase().substring(0,6);
+    if(/^[A-Z0-9]{6}$/.test(cleaned)){
+      couponInput.value=cleaned;
+      currentCoupon=cleaned;
+      stopScanner();
+      stepCoupon.style.display="none";
+      stepPosition.style.display="block";
+    }
+  });
+};
+
+// Scan posizione → conferma
+scanPositionBtn.onclick = ()=>{
+  startScanner(text=>{
+    stopScanner();
+    const {fila,colonna} = parsePosition(text);
+    confFila.textContent=fila;
+    confCol.textContent=colonna;
+    confirmPositionBox.style.display="block";
+    window.tempPositionRaw=text;
+  });
+};
+
+// Conferma
+confirmYesBtn.onclick = ()=>{
+  salva(currentCoupon, window.tempPositionRaw);
+  confirmPositionBox.style.display="none";
+};
+
+// Annulla
+confirmNoBtn.onclick = ()=>{
+  confirmPositionBox.style.display="none";
+  msg("Scannerizzazione annullata","red");
+};
+
+// Export CSV
+exportBtn.onclick = ()=>{
+  if(records.length===0) return alert("Nessuna cesta");
+  let csv = "\uFEFFCoupon,Fila,Colonna,Posizione,Data Ora\n";
+  records.forEach(r=>{
+    csv+=`${r.coupon},${r.fila},${r.colonna},${r.posizioneRaw},"${r.ora}"\n`;
+  });
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url; a.download=`ceste_${new Date().toISOString().slice(0,10)}.csv`; a.click();
+};
+
+// Clear
+clearAllBtn.onclick = ()=>{
+  if(confirm("CANCELLARE TUTTO?")){
+    records=[];
+    localStorage.removeItem(STORAGE_KEY);
+    load(); lastRecord.style.display="none";
+    msg("Cancellato tutto");
+  }
+};
+</script>
+
+<script>
+// === AGGIORNO NOME FILE CSV CON DATA ===
+function downloadCSV() {
+  const rows = JSON.parse(localStorage.getItem('inventario') || '[]');
+  if (!rows.length) {
+    alert('Nessun dato da scaricare.');
+    return;
+  }
+
+  const header = 'coupon;fila;colonna;ripiano;timestamp';
+  const csv = [header, ...rows.map(r => `${r.coupon};${r.fila};${r.colonna};${r.ripiano};${r.time}`)].join('
+');
+
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth()+1).padStart(2,'0');
+  const dd = String(now.getDate()).padStart(2,'0');
+  const hh = String(now.getHours()).padStart(2,'0');
+  const mi = String(now.getMinutes()).padStart(2,'0');
+
+  const filename = `inventario_ceste_${yyyy}${mm}${dd}_${hh}${mi}.csv`;
+
+  const blob = new Blob([csv], {type: 'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// === AGGIUNGO RICERCA PER COUPON ===
+function cercaCoupon() {
+  const lista = JSON.parse(localStorage.getItem('inventario') || '[]');
+  const q = document.getElementById('searchQuery').value.trim().toUpperCase();
+  const box = document.getElementById('searchResult');
+
+  if (!q) {
+    box.innerHTML = '<p>Inserisci un codice coupon.</p>';
+    return;
+  }
+
+  const found = lista.filter(r => r.coupon.toUpperCase().includes(q));
+
+  if (!found.length) {
+    box.innerHTML = `<p style='color:red;'>Nessun risultato trovato per: <strong>${q}</strong></p>`;
+    return;
+  }
+
+  let html = `<h3>Risultati (${found.length})</h3>`;
+  html += '<table border="1" cellpadding="6" style="width:100%; text-align:center;">';
+  html += '<tr><th>Coupon</th><th>Fila</th><th>Colonna</th><th>Ripiano</th><th>Data</th></tr>';
+
+  found.forEach(r => {
+    html += `<tr>
+      <td>${r.coupon}</td>
+      <td>${r.fila}</td>
+      <td>${r.colonna}</td>
+      <td>${r.ripiano}</td>
+      <td>${r.time}</td>
+    </tr>`;
+  });
+
+  html += '</table>';
+  box.innerHTML = html;
+}
+</script>
+
+</body>
+</html>
